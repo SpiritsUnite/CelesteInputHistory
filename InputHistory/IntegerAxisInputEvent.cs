@@ -14,15 +14,30 @@ namespace Celeste.Mod.InputHistory
     {
         public int X { get; }
         public int Y { get; }
+        // The direction the game would dash in. This can differ from X and Y because of
+        // dash-only/move-only binds, and because analog sticks are rounded differently.
+        public int AimX { get; }
+        public int AimY { get; }
         public bool MenuLeft { get; } = false;
         public bool MenuRight { get; } = false;
         public bool MenuUp { get; } = false;
         public bool MenuDown { get; } = false;
+        private readonly bool _dashHeld;
+        private Vector2 DisplayDirection => _dashHeld ? new Vector2(AimX, AimY) : new Vector2(X, Y);
 
         public IntegerAxisInputEvent(VirtualIntegerAxis axisX, VirtualIntegerAxis axisY)
         {
             X = (int)axisX;
             Y = (int)axisY;
+            // GetAimVector falls back to a default direction if nothing is held.
+            if (Input.Aim.Value != Vector2.Zero)
+            {
+                // EightWayNormal only matters for the 360 dashing assist.
+                var aim = Input.GetAimVector().EightWayNormal();
+                AimX = Math.Sign(aim.X);
+                AimY = Math.Sign(aim.Y);
+            }
+            _dashHeld = Input.Dash.Check || Input.CrouchDash.Check;
             if (Engine.Scene is Level level)
             {
                 // The frame you hit a button to close the pause menu, level.Pause becomes false,
@@ -39,7 +54,7 @@ namespace Celeste.Mod.InputHistory
 
         public float Render(float x, float y, float fontSize)
         {
-            var icon = Input.GuiDirection(new Vector2(X, Y));
+            var icon = Input.GuiDirection(DisplayDirection);
             icon?.Draw(new Vector2(x, y), Vector2.Zero, InputHistoryModule.GetColor(), fontSize / icon.Height);
             var rightDir = Input.GuiDirection(new Vector2(1, 0));
             return x + rightDir.Width * fontSize / rightDir.Height;
@@ -49,12 +64,13 @@ namespace Celeste.Mod.InputHistory
         {
             if (orig is IntegerAxisInputEvent axisEvent)
             {
+                if (!tas) return DisplayDirection == axisEvent.DisplayDirection;
                 return X == axisEvent.X && Y == axisEvent.Y &&
-                    (!tas || (
-                        MenuLeft == axisEvent.MenuLeft &&
-                        MenuRight == axisEvent.MenuRight &&
-                        MenuUp == axisEvent.MenuUp &&
-                        MenuDown == axisEvent.MenuDown));
+                    AimX == axisEvent.AimX && AimY == axisEvent.AimY &&
+                    MenuLeft == axisEvent.MenuLeft &&
+                    MenuRight == axisEvent.MenuRight &&
+                    MenuUp == axisEvent.MenuUp &&
+                    MenuDown == axisEvent.MenuDown;
             }
             return false;
         }
@@ -62,11 +78,19 @@ namespace Celeste.Mod.InputHistory
         public string ToTasString()
         {
             var ret = "";
-            if (X == -1 || MenuLeft) ret += "L,";
-            if (X == 1 || MenuRight) ret += "R,";
-            if (Y == -1 || MenuUp) ret += "U,";
-            if (Y == 1 || MenuDown) ret += "D,";
+            ret += DirectionToTas("L", X == -1, AimX == -1, MenuLeft);
+            ret += DirectionToTas("R", X == 1, AimX == 1, MenuRight);
+            ret += DirectionToTas("U", Y == -1, AimY == -1, MenuUp);
+            ret += DirectionToTas("D", Y == 1, AimY == 1, MenuDown);
             return ret.Trim(',');
+        }
+
+        private static string DirectionToTas(string direction, bool move, bool aim, bool menu)
+        {
+            if (menu || (move && aim)) return direction + ",";
+            if (move) return "M" + direction + ",";
+            if (aim) return "A" + direction + ",";
+            return "";
         }
 
         public bool hasInput()
